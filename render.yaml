@@ -10,3 +10,9 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      - key: CRM_USER
+        sync: false
+      - key: CRM_PASSWORD
+        sync: false
+      - key: CRM_SESSION_SECRET
+        sync: false

@@ -175,7 +175,15 @@ function render() {
   space.append(el("strong", null, workspace.name));
   const count = clients.length === 1 ? "1 Kunde" : `${clients.length} Kunden`;
   space.append(el("span", null, `${workspace.city} · ${count}`));
-  top.append(brand, space);
+  const side = el("div", "top-side");
+  const out = el("button", "logout", "Abmelden");
+  out.type = "button";
+  out.addEventListener("click", async () => {
+    await fetch("/api/logout", { method: "POST" });
+    location.assign("/");
+  });
+  side.append(space, out);
+  top.append(brand, side);
 
   const layout = el("div", "layout");
   layout.append(renderList(), renderCard());
@@ -507,6 +515,10 @@ async function persist(next) {
     body: JSON.stringify({ clients: next }),
   });
   const body = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    location.assign("/");
+    return false;
+  }
   if (!response.ok) {
     error = body.error || "Speichern fehlgeschlagen.";
     render();
@@ -519,6 +531,10 @@ async function persist(next) {
 
 async function load() {
   const response = await fetch("/api/state");
+  if (response.status === 401) {
+    location.assign("/");
+    return;
+  }
   if (!response.ok) {
     app.append(el("p", "banner", "Die Kundendaten konnten nicht geladen werden."));
     return;

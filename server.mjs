@@ -1,3 +1,4 @@
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
@@ -7,6 +8,10 @@ const root = dirname(fileURLToPath(import.meta.url));
 const dataPath = join(root, "data", "crm.json");
 const publicDir = join(root, "public");
 const port = Number(process.env.PORT || 4317);
+const crmUser = process.env.CRM_USER || "";
+const crmPassword = process.env.CRM_PASSWORD || "";
+const sessionSecret = process.env.CRM_SESSION_SECRET || "";
+const loginReady = Boolean(crmUser && crmPassword && sessionSecret);
 
 const clientStatuses = ["anfrage", "angebot", "aktiv", "pause", "beendet"];
 const contractStatuses = ["entwurf", "aktiv", "beendet"];
@@ -81,9 +86,129 @@ async function readState() {
   return JSON.parse(await readFile(dataPath, "utf8"));
 }
 
+function same(left, right) {
+  const a = createHash("sha256").update(String(left)).digest();
+  const b = createHash("sha256").update(String(right)).digest();
+  return timingSafeEqual(a, b);
+}
+
+function sessionToken() {
+  const payload = Buffer.from(
+    JSON.stringify({ exp: Date.now() + 14 * 24 * 60 * 60 * 1000 }),
+  ).toString("base64url");
+  const sig = createHmac("sha256", sessionSecret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function sessionValid(header) {
+  if (!loginReady) return false;
+  const match = String(header || "")
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("crm="));
+  if (!match) return false;
+  const token = decodeURIComponent(match.slice(4));
+  const dot = token.lastIndexOf(".");
+  if (dot <= 0) return false;
+  const payload = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  const expected = createHmac("sha256", sessionSecret).update(payload).digest("base64url");
+  const left = Buffer.from(sig);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length || !timingSafeEqual(left, right)) return false;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return typeof data.exp === "number" && data.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function sessionCookie(token, req) {
+  const secure = req.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
+  return `crm=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=1209600${secure}`;
+}
+
+async function readLimited(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function loginPage(failed) {
+  const message = !loginReady
+    ? "<p class=\"error\">Anmeldung ist noch nicht eingerichtet.</p>"
+    : failed
+      ? "<p class=\"error\">Benutzername oder Passwort ist falsch.</p>"
+      : "";
+  return `<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Anmeldung · CRM</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <main class="gate">
+      <p class="word">CRM</p>
+      <p class="by">von IVEM</p>
+      <h1>Anmeldung</h1>
+      <form method="post" action="/api/login">
+        <label>Benutzername
+          <input name="user" autocomplete="username" required />
+        </label>
+        <label>Passwort
+          <input name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <button class="primary" type="submit">Anmelden</button>
+      </form>
+      ${message}
+    </main>
+  </body>
+</html>`;
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host}`);
+    if (url.pathname === "/api/login" && req.method === "POST") {
+      const raw = await readLimited(req, 8_000);
+      const form = new URLSearchParams(raw || "");
+      const accepted = loginReady
+        && same(form.get("user") || "", crmUser)
+        && same(form.get("password") || "", crmPassword);
+      if (!accepted) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        send(res, loginReady ? 401 : 503, loginPage(true), "text/html; charset=utf-8");
+        return;
+      }
+      res.setHeader("Set-Cookie", sessionCookie(sessionToken(), req));
+      res.writeHead(303, { Location: "/" });
+      res.end();
+      return;
+    }
+    if (url.pathname === "/api/logout" && req.method === "POST") {
+      res.setHeader("Set-Cookie", "crm=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+      res.writeHead(303, { Location: "/" });
+      res.end();
+      return;
+    }
+    const signedIn = sessionValid(req.headers.cookie);
+    if (!signedIn && url.pathname !== "/app.css") {
+      if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+        send(res, 200, loginPage(false), "text/html; charset=utf-8");
+        return;
+      }
+      send(res, 401, JSON.stringify({ error: "Anmeldung erforderlich" }));
+      return;
+    }
     if (url.pathname === "/api/state" && req.method === "GET") {
       send(res, 200, JSON.stringify(await readState()));
       return;
@@ -147,5 +272,6 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(port, "0.0.0.0", () => {
+  if (!loginReady) console.error("CRM login is not configured");
   console.log(`http://0.0.0.0:${port}`);
 });

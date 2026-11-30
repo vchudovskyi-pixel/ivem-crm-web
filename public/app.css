@@ -63,6 +63,18 @@ h1, h2, .word {
   color: #c5d2e6;
 }
 
+.top-side { display: flex; align-items: center; gap: 16px; }
+
+.logout {
+  border: 1px solid #3d5278;
+  color: white;
+  background: transparent;
+  border-radius: 999px;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
 .workspace { text-align: right; }
 
 .workspace strong {
@@ -302,6 +314,37 @@ textarea { min-height: 110px; resize: vertical; }
 .empty {
   padding: 48px 8px;
   color: var(--muted);
+}
+
+.gate {
+  width: min(420px, calc(100% - 32px));
+  margin: 12vh auto;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 32px 28px;
+  display: grid;
+  gap: 16px;
+}
+
+.gate .word { color: var(--deep); }
+.gate .by { color: var(--muted); }
+.gate h1 { font-size: 36px; }
+
+.gate form { display: grid; gap: 14px; }
+
+.gate label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.gate input {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 12px;
+  padding: 12px 14px;
 }
 
 .banner {
